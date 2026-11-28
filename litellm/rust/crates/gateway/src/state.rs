@@ -24,7 +24,10 @@ use crate::{
     callbacks::parallel_request_limiter,
     db,
     gateway_requests::GatewayRequests,
-    host::{self, NativeRows, auth::AuthStore},
+    host::{
+        self, NativeRows,
+        auth::{AuthStore, LOOKUP_DEADLINE, Tags},
+    },
     license::build_license,
     periodic::{self, PeriodicJob},
 };
@@ -197,16 +200,18 @@ fn gateway_requests_flush(
     })
 }
 
-/// Where the gateway reads a virtual key: through the auth cache Python's `UserApiKeyCache` is,
-/// this process's memory in front of the database, with the coordination Redis between them when
-/// `enable_redis_auth_cache` attaches it. Every pod's evictions reach the memory whenever a
-/// coordination Redis carries them, as Python subscribes with the flag on or off.
+/// Where the gateway reads a virtual key and a tag: through the auth cache Python's
+/// `UserApiKeyCache` is, this process's memory in front of the database, with the coordination
+/// Redis between them when `enable_redis_auth_cache` attaches it. Every pod's evictions reach the
+/// memory whenever a coordination Redis carries them, as Python subscribes with the flag on or
+/// off.
 pub(crate) fn auth_store(config: &Config, redis: &RedisClients, database: Database) -> AuthStore {
+    let tags = Tags::new(database.clone(), LOOKUP_DEADLINE);
     let cache = Arc::new(auth_cache(config, redis, system_clock()));
     if let Some(client) = &redis.coordination {
         hear_evictions(&cache, client);
     }
-    AuthStore::new(cache, database)
+    AuthStore::new(cache, database).with_tags(tags)
 }
 
 /// Drops from this process's memory every key a pod evicts, Python or native, for as long as

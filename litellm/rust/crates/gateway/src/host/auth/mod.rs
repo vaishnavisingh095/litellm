@@ -39,7 +39,7 @@ use serde_json::Value;
 
 pub use key::Key;
 pub(crate) use models::{allowed_models, layers};
-pub use store::AuthStore;
+pub use store::{AuthStore, LOOKUP_DEADLINE, Tags, TagsRead};
 
 /// The rows the native host hands the core: a key's, and a core record for each thing a caller
 /// belongs to. The steps that would read those records still decline, so no caller this host
