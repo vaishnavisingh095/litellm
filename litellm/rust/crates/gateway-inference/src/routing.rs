@@ -131,7 +131,7 @@ pub async fn attempt<H: Host, A: RouteAttempt>(
     route: &A,
     attempt: &Attempt,
 ) -> Result<Served<Attempted<A::Output>>, AttemptFailure<Error>> {
-    let (output, recorded) = record::attempt(route.run(attempt)).await;
+    let (output, recorded) = recorded(route, attempt).await;
     let mut output = output.map_err(|error| attempt_failure(attempt, error))?;
     let Some((chunks, read)) = A::held(&mut output) else {
         let total_tokens = A::counts(&output).map_or(0, Counts::total);
@@ -143,6 +143,18 @@ pub async fn attempt<H: Host, A: RouteAttempt>(
         deferred: true,
         ..Served::new((output, recorded), 0)
     })
+}
+
+/// One attempt of `route`, with what it recorded, on a call that from here on carries the tags
+/// of the deployment it ran on.
+async fn recorded<A: RouteAttempt>(
+    route: &A,
+    attempt: &Attempt,
+) -> (Result<A::Output, Error>, record::AttemptRecord) {
+    if let Some(tags) = attempt.deployment.params.tags.as_deref() {
+        record::write(|entries| entries.attempted_under(tags));
+    }
+    record::attempt(route.run(attempt)).await
 }
 
 /// Whether the request's name resolves to a deployment for its caller, default targets included.
@@ -717,7 +729,7 @@ mod tests {
             &self,
             attempt: &Attempt,
         ) -> Result<Served<Attempted<A::Output>>, AttemptFailure<Error>> {
-            let (sent, recorded) = record::attempt(self.route.run(attempt)).await;
+            let (sent, recorded) = recorded(self.route, attempt).await;
             let sent = (
                 sent.map_err(|error| attempt_failure(attempt, error))?,
                 recorded,
@@ -752,10 +764,14 @@ mod tests {
 
     /// A router of one deployment of `primary`, under `retry_policy` and `num_retries`.
     fn lone_primary(retry_policy: Value, num_retries: u32) -> Router {
+        lone_primary_tagged(json!(null), retry_policy, num_retries)
+    }
+
+    fn lone_primary_tagged(tags: Value, retry_policy: Value, num_retries: u32) -> Router {
         let config = json!({
             "model_list": [{
                 "model_name": "primary",
-                "litellm_params": {"model": "anthropic/test-model"},
+                "litellm_params": {"model": "anthropic/test-model", "tags": tags},
                 "model_info": {"id": "d1"},
             }],
             "retry_policy": retry_policy,
@@ -913,7 +929,7 @@ mod tests {
     }
 
     #[rstest]
-    #[case::retried(lone_primary(json!(null), 1))]
+    #[case::retried(lone_primary_tagged(json!(["paid"]), json!(null), 1))]
     #[tokio::test]
     async fn the_served_attempt_and_each_failed_one_reach_the_record(#[case] router: Router) {
         let route = FailsOnce::default();
@@ -939,6 +955,7 @@ mod tests {
                 (
                     state.attempt.as_ref().and_then(url),
                     state.failed_attempts.iter().map(url).collect::<Vec<_>>(),
+                    state.deployment_tags.clone(),
                 )
             })
         })
@@ -950,6 +967,7 @@ mod tests {
                 Some((
                     Some("https://provider.test/2".to_owned()),
                     vec![Some("https://provider.test/1".to_owned())],
+                    vec!["paid".to_owned()],
                 )),
                 2
             )

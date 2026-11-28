@@ -260,6 +260,7 @@ fn spend_log_input(entries: &CallState) -> Option<Value> {
         end: entries.end()?,
         provider: provider.as_deref(),
         user_agent: entries.user_agent.as_deref(),
+        deployment_tags: &entries.deployment_tags,
         call: entries.served()?,
     })
 }

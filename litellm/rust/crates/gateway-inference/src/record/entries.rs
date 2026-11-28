@@ -98,6 +98,10 @@ pub struct CallState {
     pub trace_id: String,
     /// The request's `user-agent` header as Starlette decodes one, each byte a character.
     pub user_agent: Option<String>,
+    /// The `tags` of every deployment the call was attempted on, each once in the order first
+    /// met. Python adds a deployment's tags to the request before each attempt and never takes
+    /// them back, so a call that retried is logged under the failed deployments' tags too.
+    pub deployment_tags: Vec<String>,
     /// Who the call is charged to, which the callbacks name once they begin.
     pub charged: Charged,
     start: SystemTime,
@@ -146,6 +150,7 @@ impl CallState {
             call_id: None,
             trace_id,
             user_agent: None,
+            deployment_tags: Vec::new(),
             charged: Charged::default(),
             start: SystemTime::now(),
             api_call_start: None,
@@ -168,6 +173,15 @@ impl CallState {
             stream_timeout: false,
             stream_response: false,
             callback_time: Duration::ZERO,
+        }
+    }
+
+    /// An attempt is about to run on a deployment that sets `tags`.
+    pub fn attempted_under(&mut self, tags: &[String]) {
+        for tag in tags {
+            if !self.deployment_tags.contains(tag) {
+                self.deployment_tags.push(tag.clone());
+            }
         }
     }
 
@@ -330,6 +344,17 @@ mod tests {
             ("model".to_owned(), json!("claude")),
             ("stream".to_owned(), json!(stream)),
         ])
+    }
+
+    #[rstest]
+    fn each_attempted_deployments_tags_are_kept_once_in_the_order_first_met() {
+        let mut entries = CallState::new("trace-1".to_owned());
+        let tags = |tags: &[&str]| tags.iter().map(|tag| (*tag).to_owned()).collect::<Vec<_>>();
+
+        entries.attempted_under(&tags(&["down", "paid", "down"]));
+        entries.attempted_under(&tags(&["up", "paid"]));
+
+        assert_eq!(entries.deployment_tags, tags(&["down", "paid", "up"]));
     }
 
     #[rstest]
