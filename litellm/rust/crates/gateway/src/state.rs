@@ -76,9 +76,21 @@ impl AppState {
         let routing = crate::redis::routing(&redis, environment);
         let counters = parallel_request_limiter::counters(redis.coordination.clone());
         let connected = db::connect(config, &resources.secrets).await?;
-        let spend_logs = connected
+        let auth_store = connected
             .as_ref()
-            .map(|(_, repositories)| Arc::new(SpendLog::start(repositories, &redis, &variables)));
+            .map(|(_, repositories)| Arc::new(auth_store(config, &redis, repositories.clone())));
+        let spend_logs =
+            connected
+                .as_ref()
+                .zip(auth_store.as_ref())
+                .map(|((_, repositories), auth_store)| {
+                    Arc::new(SpendLog::start(
+                        repositories,
+                        &redis,
+                        &variables,
+                        auth_store.cache(),
+                    ))
+                });
         let Inference {
             gateway: inference,
             key_limiter,
@@ -100,12 +112,10 @@ impl AppState {
                     GatewayRequestRepository::new(repositories.clone()),
                     environment,
                 );
-                let auth_store = Arc::new(auth_store(config, &redis, repositories));
-                (pools, (auth_store, (requests, Arc::new(flush))))
+                (pools, (requests, Arc::new(flush)))
             })
             .unzip();
-        let (auth_store, gateway_requests) = connected.unzip();
-        let (gateway_requests, gateway_requests_flush) = gateway_requests.unzip();
+        let (gateway_requests, gateway_requests_flush) = connected.unzip();
         let entitlements = Arc::new(build_license(config, environment, resources).await);
         Ok(Self {
             inference,

@@ -28,6 +28,12 @@ impl AuthStore {
         Self { cache, keys }
     }
 
+    /// The auth cache this store reads through, which the spend log's host reads a cached
+    /// object's spend from.
+    pub(crate) fn cache(&self) -> Arc<AuthCache> {
+        self.cache.clone()
+    }
+
     /// The key the cache holds for `hash`. A cache that fails and an entry that does not decode
     /// are both a miss, as they are to `UserApiKeyCache`.
     pub async fn cached(&self, hash: &KeyHash) -> Option<KeyEntry> {

@@ -18,7 +18,7 @@ use litellm_callbacks_budgets::Budgets;
 use litellm_callbacks_spend_logger::{SpendLogCallback, SpendLogParts};
 use litellm_config::Environment;
 use litellm_redaction::TokenRedactor;
-use litellm_redis_store::{Remote, spend_counters::SpendCounters};
+use litellm_redis_store::{Remote, auth_cache::AuthCache, spend_counters::SpendCounters};
 use litellm_repositories::{Database, KeyRepository, SpendLogRepository};
 use litellm_spend_log_writer::{
     LedgerStore, PgLedgerStore, SpendLogFlusher, SpendLogWriter, WriterSettings,
@@ -81,7 +81,12 @@ pub struct SpendLog {
 impl SpendLog {
     /// The callback over `database`, charging spend counters in `redis`'s coordination client
     /// when there is one, and the writer it queues to, whose flush loop runs from here on.
-    pub fn start(database: &Database, redis: &RedisClients, environment: &Environment) -> Self {
+    pub fn start(
+        database: &Database,
+        redis: &RedisClients,
+        environment: &Environment,
+        auth_cache: Arc<AuthCache>,
+    ) -> Self {
         let settings = settings(environment);
         let store = PgLedgerStore::new(
             SpendLogRepository::new(database.clone()),
@@ -103,9 +108,10 @@ impl SpendLog {
         Self {
             logs,
             callback: Arc::new(callback),
-            host: Arc::new(RustSpendLogHost::new(Some(Arc::new(KeyRepository::new(
-                database.clone(),
-            ))))),
+            host: Arc::new(RustSpendLogHost::new(
+                Some(Arc::new(KeyRepository::new(database.clone()))),
+                Some(auth_cache),
+            )),
         }
     }
 
